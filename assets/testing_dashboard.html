@@ -6653,6 +6653,38 @@
             document.getElementById('tipGpsAdditionalHint').style.display = esGeotab ? 'block' : 'none';
         }
 
+        // Respaldo para guardar "Adicional" mientras la API en produccion no cargue el gps-config nuevo:
+        // PATCH /trips/gps-devices (ya desplegado) reemplaza la lista completa de GPS del viaje, asi que se
+        // reenvia cada dispositivo con sus datos actuales. Reinicia gpsStatus; la lambda lo recalcula.
+        async function _guardarAdditionalPorGpsDevices(trip, devices) {
+            const nit = String(trip.companyNIT || '').trim();
+            if (!nit) throw new Error('el viaje no tiene NIT');
+            // Reemplaza la lista completa: si falta una contrasena en memoria, se borraria en el servidor
+            if (devices.some(d => d.gpsUser && !d.gpsPassword)) {
+                throw new Error('faltan contrasenas GPS en los datos cargados; recargue el viaje e intente de nuevo');
+            }
+            const gps_devices = devices.map(d => ({
+                document_number:   d.operatorCode || null,
+                gps_operator_id:   (d.gpsOperatorId === undefined || d.gpsOperatorId === null || d.gpsOperatorId === '') ? null : Number(d.gpsOperatorId),
+                username:          d.gpsUser || null,
+                password:          d.gpsPassword || null,
+                additional:        (d.additional === undefined || d.additional === '') ? null : d.additional,
+                is_primary:        !!d.isPrimary,
+                authentication_by: d.authenticationBy || null
+            }));
+            const res = await fetch(`${API_BASE_URL}/trips/gps-devices`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json', 'X-Tenant-NIT': nit },
+                body: JSON.stringify({ manifest: String(trip.manifest), license_plate: String(trip.plate), gps_devices, updated_by: 'dashboard' })
+            });
+            let body = null;
+            try { body = await res.json(); } catch (_) { /* respuesta no JSON */ }
+            if (!res.ok) {
+                const d = body && body.detail;
+                throw new Error((d && (d.message || (Array.isArray(d) && d.map(x => x.msg).join('; ')))) || ('HTTP ' + res.status));
+            }
+        }
+
         async function saveTripGps() {
             if (!_tipCurrentTrip) return;
             const statusEl     = document.getElementById('tipGpsEditStatus');
@@ -6717,12 +6749,15 @@
                 }
 
                 if (res.ok && result.success !== false) {
+                    let avisoAdditional = '';
                     // Actualizar el objeto en memoria para que el panel no requiera recarga
                     if (_tipCurrentTrip) {
                         const devices = _tipCurrentTrip.gpsDevices || [];
                         const primaryIdx = devices.findIndex(d => d.isPrimary);
                         const idx = primaryIdx >= 0 ? primaryIdx : 0;
+                        const additionalPrevio = (devices[idx] && devices[idx].additional) || '';
                         if (devices[idx]) {
+                            if (operatorCode) devices[idx].operatorCode = operatorCode;
                             devices[idx].gpsUser          = gpsUser;
                             devices[idx].authenticationBy = authBy;
                             if (gpsPassword) devices[idx].gpsPassword = gpsPassword;
@@ -6730,23 +6765,43 @@
                             else delete devices[idx].additional;
                         }
                         _tipCurrentTrip.gpsDevices = devices;
+
+                        // Si la API no devolvio 'additional', corre el codigo anterior y lo ignoro: usar el respaldo
+                        if (!('additional' in result) && additional !== String(additionalPrevio).trim() && devices[idx]) {
+                            try {
+                                await _guardarAdditionalPorGpsDevices(_tipCurrentTrip, devices);
+                            } catch (e) {
+                                avisoAdditional = 'Usuario guardado, pero el campo Adicional no se pudo guardar: ' + e.message;
+                                if (additionalPrevio) devices[idx].additional = additionalPrevio;
+                                else delete devices[idx].additional;
+                            }
+                        }
                     }
+                    const additionalMostrado = (_tipCurrentTrip && (_tipCurrentTrip.gpsDevices || []).find(d => d.isPrimary)
+                        || ((_tipCurrentTrip && _tipCurrentTrip.gpsDevices) || [])[0] || {}).additional || '';
 
                     // Actualizar vista de solo lectura
                     const authByLabels = { company: 'Empresa', vehicle: 'Vehiculo', master: 'Maestra' };
                     const authByEl = document.getElementById('tipGpsAuthBy');
                     document.getElementById('tipGpsOperator').textContent = operatorCode || '-';
                     document.getElementById('tipGpsUser').textContent     = 'Usuario: ' + (gpsUser || '-');
-                    renderTripGpsAdditional(operatorCode, additional);
+                    renderTripGpsAdditional(operatorCode, additionalMostrado);
                     authByEl.textContent  = 'Autenticacion: ' + (authByLabels[authBy.toLowerCase()] || authBy);
                     authByEl.style.color  = '#0891b2';
                     authByEl.style.fontWeight = '600';
 
-                    statusEl.textContent      = 'Guardado correctamente';
-                    statusEl.style.background = 'rgba(16,185,129,0.08)';
-                    statusEl.style.color      = '#059669';
-                    statusEl.style.border     = '1px solid rgba(16,185,129,0.2)';
-                    setTimeout(() => toggleGpsEdit(), 1500);
+                    if (avisoAdditional) {
+                        statusEl.textContent      = avisoAdditional;
+                        statusEl.style.background = '#fffbeb';
+                        statusEl.style.color      = '#b45309';
+                        statusEl.style.border     = '1px solid #fde68a';
+                    } else {
+                        statusEl.textContent      = 'Guardado correctamente';
+                        statusEl.style.background = 'rgba(16,185,129,0.08)';
+                        statusEl.style.color      = '#059669';
+                        statusEl.style.border     = '1px solid rgba(16,185,129,0.2)';
+                        setTimeout(() => toggleGpsEdit(), 1500);
+                    }
                 } else {
                     const msg = result.detail?.message || result.detail || result.message || 'No se pudo guardar';
                     statusEl.textContent      = 'Error: ' + msg;
