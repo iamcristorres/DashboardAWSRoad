@@ -3628,6 +3628,7 @@
                             <div id="tipGpsView">
                                 <div id="tipGpsOperator" style="font-size:13px;font-weight:600;color:#0f172a;margin-bottom:4px;"></div>
                                 <div id="tipGpsUser" style="font-size:12px;color:#64748b;margin-bottom:2px;"></div>
+                                <div id="tipGpsAdditional" style="font-size:12px;color:#64748b;margin-bottom:2px;"></div>
                                 <div id="tipGpsAuthBy" style="font-size:12px;color:#64748b;margin-bottom:2px;"></div>
                                 <div id="tipGpsStatus" style="font-size:12px;margin-top:4px;"></div>
                             </div>
@@ -3635,7 +3636,9 @@
                             <div id="tipGpsEditForm" style="display:none;">
                                 <div style="margin-bottom:8px;">
                                     <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px;">Codigo Operador</label>
-                                    <input id="tipGpsOperatorInput" type="text" style="width:100%;padding:6px 10px;border:1px solid rgba(6,182,212,0.3);border-radius:8px;font-size:12px;">
+                                    <input id="tipGpsOperatorInput" type="text"
+                                           oninput="document.getElementById('tipGpsAdditionalHint').style.display = this.value.trim() === MYGEOTAB_OPERATOR_CODE ? 'block' : 'none'"
+                                           style="width:100%;padding:6px 10px;border:1px solid rgba(6,182,212,0.3);border-radius:8px;font-size:12px;">
                                 </div>
                                 <div style="margin-bottom:8px;">
                                     <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px;">Usuario GPS</label>
@@ -3645,6 +3648,12 @@
                                     <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px;">Password GPS</label>
                                     <input id="tipGpsPasswordInput" type="password" placeholder="Nueva password (dejar vacio para no cambiar)"
                                            style="width:100%;padding:6px 10px;border:1px solid rgba(6,182,212,0.3);border-radius:8px;font-size:12px;">
+                                </div>
+                                <div style="margin-bottom:8px;">
+                                    <label for="tipGpsAdditionalInput" style="font-size:11px;color:#64748b;display:block;margin-bottom:3px;">Adicional</label>
+                                    <input id="tipGpsAdditionalInput" type="text" maxlength="255" placeholder="En MyGeotab: base de datos de la cuenta"
+                                           style="width:100%;padding:6px 10px;border:1px solid rgba(6,182,212,0.3);border-radius:8px;font-size:12px;">
+                                    <div id="tipGpsAdditionalHint" style="display:none;font-size:11px;color:#0891b2;margin-top:3px;">MyGeotab usa este campo como base de datos. Vacio = base global de la lambda.</div>
                                 </div>
                                 <div style="margin-bottom:10px;">
                                     <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px;">Autenticacion GPS</label>
@@ -6624,6 +6633,26 @@
             document.getElementById('tipGpsEditStatus').style.display = 'none';
         }
 
+        // Codigo del operador MyGeotab: su lambda usa el campo "Adicional" como base de datos.
+        const MYGEOTAB_OPERATOR_CODE = '607566042';
+
+        // Vista de solo lectura del campo Adicional (en MyGeotab, la base de datos de la cuenta).
+        function renderTripGpsAdditional(operatorCode, additional) {
+            const esGeotab = String(operatorCode || '').trim() === MYGEOTAB_OPERATOR_CODE;
+            const etiqueta = esGeotab ? 'Base de datos MyGeotab: ' : 'Adicional: ';
+            const el = document.getElementById('tipGpsAdditional');
+            if (additional) {
+                el.textContent = etiqueta + additional;
+                el.style.color = '#64748b';
+            } else if (esGeotab) {
+                el.textContent = etiqueta + 'sin dato (usa la base global)';
+                el.style.color = '#f59e0b';
+            } else {
+                el.textContent = '';
+            }
+            document.getElementById('tipGpsAdditionalHint').style.display = esGeotab ? 'block' : 'none';
+        }
+
         async function saveTripGps() {
             if (!_tipCurrentTrip) return;
             const statusEl     = document.getElementById('tipGpsEditStatus');
@@ -6631,6 +6660,7 @@
             const gpsUser      = document.getElementById('tipGpsUserInput').value.trim();
             const gpsPassword  = document.getElementById('tipGpsPasswordInput').value;
             const authBy       = document.getElementById('tipGpsAuthByInput').value;
+            const additional   = document.getElementById('tipGpsAdditionalInput').value.trim();
 
             if (!gpsUser) {
                 statusEl.style.display    = 'block';
@@ -6652,7 +6682,8 @@
                 const manifest = _tipCurrentTrip.manifest;
 
                 // Payload minimo: solo los campos GPS, sin necesidad de rutas
-                const payload = { gpsUser, authenticationBy: authBy };
+                // additional siempre se envia: vacio lo borra (la lambda vuelve a la base global)
+                const payload = { gpsUser, authenticationBy: authBy, additional };
                 if (operatorCode) payload.operatorCode = operatorCode;
                 if (gpsPassword)  payload.gpsPassword  = gpsPassword;
 
@@ -6695,6 +6726,8 @@
                             devices[idx].gpsUser          = gpsUser;
                             devices[idx].authenticationBy = authBy;
                             if (gpsPassword) devices[idx].gpsPassword = gpsPassword;
+                            if (additional) devices[idx].additional = additional;
+                            else delete devices[idx].additional;
                         }
                         _tipCurrentTrip.gpsDevices = devices;
                     }
@@ -6704,6 +6737,7 @@
                     const authByEl = document.getElementById('tipGpsAuthBy');
                     document.getElementById('tipGpsOperator').textContent = operatorCode || '-';
                     document.getElementById('tipGpsUser').textContent     = 'Usuario: ' + (gpsUser || '-');
+                    renderTripGpsAdditional(operatorCode, additional);
                     authByEl.textContent  = 'Autenticacion: ' + (authByLabels[authBy.toLowerCase()] || authBy);
                     authByEl.style.color  = '#0891b2';
                     authByEl.style.fontWeight = '600';
@@ -7055,6 +7089,7 @@
             const primary = gpsDevices.find(g => g.isPrimary) || gpsDevices[0] || {};
             document.getElementById('tipGpsOperator').textContent = primary.operatorCode || '-';
             document.getElementById('tipGpsUser').textContent     = primary.gpsUser ? 'Usuario: ' + primary.gpsUser : '';
+            renderTripGpsAdditional(primary.operatorCode, primary.additional);
             const gpsStatusEl = document.getElementById('tipGpsStatus');
             const gpsOk = primary.gpsStatus;
             gpsStatusEl.innerHTML = gpsOk
@@ -7087,6 +7122,7 @@
             document.getElementById('tipGpsOperatorInput').value = primary.operatorCode || '';
             document.getElementById('tipGpsUserInput').value     = primary.gpsUser || '';
             document.getElementById('tipGpsPasswordInput').value = '';
+            document.getElementById('tipGpsAdditionalInput').value = primary.additional || '';
             // Pre-seleccionar authenticationBy en el select (default Vehicle si no hay valor)
             const authBySelect = document.getElementById('tipGpsAuthByInput');
             if (authBySelect) {
